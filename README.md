@@ -87,14 +87,16 @@ Two sessions a day on a mid-size repo easily means 50k-400k tokens/day spent on 
 ## Install
 
 ```bash
-pip install git+https://github.com/ucsandman/context-handoff-bundle.git
+pip install context-handoff-bundle
 ```
 
 or with [pipx](https://pipx.pypa.io/) for an isolated CLI install:
 
 ```bash
-pipx install git+https://github.com/ucsandman/context-handoff-bundle.git
+pipx install context-handoff-bundle
 ```
+
+Latest from source: `pip install git+https://github.com/ucsandman/context-handoff-bundle.git`
 
 Development:
 
