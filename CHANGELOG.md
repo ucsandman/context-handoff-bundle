@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 (2026-09-01)
+
+### Fixed
+- **Renamed files no longer go GONE.** A `git mv` (or any rename git detects) used to mark every anchor on the moved file GONE, flag its findings stale, and, because all of that file's anchors flipped at once, trip the majority-drift rule and mark recommendations unsafe. Git already reports the rename in `diff --name-status`; drift now builds an old-to-new map from those `R` lines (committed and staged), re-resolves the anchor at the new path, and re-hashes. Byte-identical moves come back `verified`, moves with edits inside the anchored range come back `changed`, and the report lists `old -> new` under "Anchors moved". Legacy bundles without a content hash report a followed rename as `changed`. Reported by kantorcodes1 on r/ClaudeCode.
+- Limitation: a plain OS rename that was never staged is a deletion plus an untracked file to git, so it still reports GONE until you `git add` it.
+- `__version__` was stuck at 0.1.0; now tracks `pyproject.toml`.
+
 ## 0.3.0 (2026-06-12)
 
 ### Fixed

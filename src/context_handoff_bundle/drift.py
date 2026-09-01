@@ -75,6 +75,8 @@ def analyze_drift(entry: dict, cwd: Path | None = None) -> dict:
     saved_branch = entry.get("branch", "")
     bundle_path = Path(entry.get("path", ""))
     repo_root = entry.get("repo_root", "") or str(cwd)
+    # old repo-relative path (normalized) -> new path, from git rename detection
+    renames: dict[str, str] = {}
 
     # ── Age ──
     from .freshness import check_freshness
@@ -102,27 +104,23 @@ def analyze_drift(entry: dict, cwd: Path | None = None) -> dict:
 
             # Get changed files with status
             diff_output = _git(
-                cwd, "diff", "--name-status", saved_commit, current_commit
+                cwd, "diff", "--name-status", "-M", saved_commit, current_commit
             )
-            for line in diff_output.splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    status, filepath = parts[0].strip(), parts[-1].strip()
-                    if status.startswith("A"):
-                        result["files_added"].append(filepath)
-                    elif status.startswith("D"):
-                        result["files_deleted"].append(filepath)
-                    elif status.startswith("M") or status.startswith("R"):
-                        result["files_changed"].append(filepath)
+            _parse_name_status(diff_output, result, renames)
 
-        # Also include uncommitted changes
+        # Also include uncommitted changes. Staged renames (git mv, or
+        # add after a plain rename) are detectable; an unstaged rename is
+        # just a deletion plus an untracked file, so it stays GONE.
         dirty = _git(cwd, "diff", "--name-only")
-        staged = _git(cwd, "diff", "--name-only", "--cached")
-        for f in (dirty + "\n" + staged).splitlines():
+        for f in dirty.splitlines():
             f = f.strip()
             if f and f not in result["files_changed"]:
                 result["files_changed"].append(f)
                 result["has_drift"] = True
+        staged = _git(cwd, "diff", "--name-status", "-M", "--cached")
+        if staged.strip():
+            result["has_drift"] = True
+            _parse_name_status(staged, result, renames)
 
     # ── Evidence anchor status ──
     # Exact repo-relative path matching against the diff; never basename
@@ -137,15 +135,14 @@ def analyze_drift(entry: dict, cwd: Path | None = None) -> dict:
             raw = item.get("path", "")
             if not raw:
                 continue
-            status = _anchor_status(item, raw, repo_root, cwd, changed_set, deleted_set)
-            anchor_status[raw] = status
-            result["evidence_status"].append(
-                {
-                    "path": raw,
-                    "status": status,
-                    "role": item.get("role", ""),
-                }
+            status, moved_to = _anchor_status(
+                item, raw, repo_root, cwd, changed_set, deleted_set, renames
             )
+            anchor_status[raw] = status
+            ev_entry = {"path": raw, "status": status, "role": item.get("role", "")}
+            if moved_to:
+                ev_entry["moved_to"] = moved_to
+            result["evidence_status"].append(ev_entry)
             if status in _RISKY:
                 result["has_drift"] = True
 
@@ -209,6 +206,25 @@ def analyze_drift(entry: dict, cwd: Path | None = None) -> dict:
     return result
 
 
+def _parse_name_status(output: str, result: dict, renames: dict[str, str]) -> None:
+    """Fold `git diff --name-status -M` lines into result lists and the
+    rename map. Rename lines are `R<score>\told\tnew`."""
+    for line in output.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        status, filepath = parts[0].strip(), parts[-1].strip()
+        if status.startswith("A"):
+            result["files_added"].append(filepath)
+        elif status.startswith("D"):
+            result["files_deleted"].append(filepath)
+        elif status.startswith("R") and len(parts) >= 3:
+            renames[normalize_for_match(parts[1].strip())] = filepath
+            result["files_changed"].append(filepath)
+        elif status.startswith("M"):
+            result["files_changed"].append(filepath)
+
+
 def _anchor_status(
     item: dict,
     raw: str,
@@ -216,19 +232,32 @@ def _anchor_status(
     cwd: Path,
     changed_set: set[str],
     deleted_set: set[str],
-) -> str:
+    renames: dict[str, str] | None = None,
+) -> tuple[str, str | None]:
+    """Return (status, moved_to). moved_to is the new repo-relative path
+    when the anchored file was followed through a git rename."""
     anchor = parse_anchor(raw)
 
     if anchor.kind in ("url", "other"):
-        return "n/a"
+        return "n/a", None
 
     if anchor.kind == "commit":
         ok = _git_ok(cwd, "cat-file", "-e", f"{anchor.path}^{{commit}}")
-        return "verified" if ok else "gone"
+        return ("verified" if ok else "gone"), None
 
     resolved = resolve_anchor_path(anchor, repo_root=repo_root, cwd=cwd)
+    moved_to = None
+    if resolved is None and renames:
+        # Follow the rename: git already told us where the file went.
+        old_rel = item.get("resolved_path") or anchor.path or ""
+        new_path = renames.get(normalize_for_match(old_rel))
+        if new_path:
+            candidate = Path(repo_root) / new_path
+            if candidate.is_file():
+                resolved = candidate.resolve()
+                moved_to = new_path
     if resolved is None:
-        return "gone"
+        return "gone", None
 
     stored_hash = item.get("content_hash")
     if stored_hash:
@@ -236,13 +265,14 @@ def _anchor_status(
         line_start = item.get("line_start", anchor.line_start)
         line_end = item.get("line_end", anchor.line_end)
         current = hash_anchor_content(resolved, line_start, line_end)
-        return "verified" if current == stored_hash else "changed"
+        return ("verified" if current == stored_hash else "changed"), moved_to
 
-    # Legacy bundles (no hash): exact-path comparison against the diff.
+    # Legacy bundles (no hash): exact-path comparison against the diff. A
+    # followed rename has no hash to check, so it counts as changed.
     rel = repo_relative(resolved, repo_root)
-    if rel and (rel in changed_set or rel in deleted_set):
-        return "changed"
-    return "ok"
+    if moved_to or (rel and (rel in changed_set or rel in deleted_set)):
+        return "changed", moved_to
+    return "ok", moved_to
 
 
 def format_drift_report(drift: dict) -> str:
@@ -282,6 +312,7 @@ def format_drift_report(drift: dict) -> str:
             activity.append(f"{touched} file(s) touched")
         line = " and ".join(activity) or "Repo activity"
         parts.append(f"{line} since save; no evidence anchors affected. {anchors_line}")
+        parts.extend(_moved_lines(drift))
         return "\n".join(parts)
 
     parts.append(f"**Severity: {drift['severity'].upper()}** -- {drift['summary']}")
@@ -300,6 +331,8 @@ def format_drift_report(drift: dict) -> str:
         for e in affected:
             parts.append(f"- `{e['path']}` {e['status'].upper()}")
 
+    parts.extend(_moved_lines(drift))
+
     if drift["files_deleted"]:
         parts.append(f"\n**Files deleted ({len(drift['files_deleted'])}):**")
         for f in drift["files_deleted"][:5]:
@@ -316,6 +349,17 @@ def format_drift_report(drift: dict) -> str:
             parts.append(f"- {r['action']} -- {r['reason']}")
 
     return "\n".join(parts)
+
+
+def _moved_lines(drift: dict) -> list[str]:
+    """Anchors followed through a rename: tell the next session the new path."""
+    moved = [e for e in drift["evidence_status"] if e.get("moved_to")]
+    if not moved:
+        return []
+    out = ["\n**Anchors moved (followed via git rename):**"]
+    for e in moved:
+        out.append(f"- `{e['path']}` -> `{e['moved_to']}` ({e['status'].upper()})")
+    return out
 
 
 def _anchors_line(counts: dict[str, int]) -> str:

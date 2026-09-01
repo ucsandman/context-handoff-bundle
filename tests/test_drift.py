@@ -246,3 +246,93 @@ class TestReportFormat:
         assert "verified" in report.lower()
         # Compact: no per-file dumps for a low-impact drift
         assert len(report.splitlines()) <= 6
+
+
+class TestRenameFollow:
+    """A file that moves without changing must not go GONE; git already
+    reports the rename, so drift follows it and re-hashes at the new path."""
+
+    def _bundle_with_anchors(self, tmp_path, repo):
+        raws = ["builder.py:5 — DEFAULT_BUILDER_CMD", "builder.py — whole file"]
+        evidence = []
+        for r in raws:
+            e = {"path": r, "role": "reference"}
+            e.update(verify_anchor(r, repo_root=repo))
+            evidence.append(e)
+        findings = [
+            {"id": "F1", "title": "line anchor", "evidence": [raws[0]]},
+            {"id": "F2", "title": "whole file", "evidence": [raws[1]]},
+        ]
+        recs = [{"action": "keep builder cmd"}]
+        bundle = _make_bundle(tmp_path, evidence, findings, recs)
+        return raws, _entry(repo, bundle)
+
+    def _status(self, drift):
+        return {
+            e["path"]: (e["status"], e.get("moved_to"))
+            for e in drift["evidence_status"]
+        }
+
+    def test_pure_git_mv_committed_stays_verified(self, tmp_path, repo):
+        raws, entry = self._bundle_with_anchors(tmp_path, repo)
+        (repo / "core").mkdir()
+        _git(repo, "mv", "builder.py", "core/builder.py")
+        _git(repo, "commit", "-q", "-m", "move")
+
+        drift = analyze_drift(entry, cwd=repo)
+        st = self._status(drift)
+        assert st[raws[0]] == ("verified", "core/builder.py")
+        assert st[raws[1]] == ("verified", "core/builder.py")
+        assert drift["findings_at_risk"] == []
+        assert drift["recommendations_at_risk"] == []
+        assert drift["severity"] == "low"
+        assert "core/builder.py" in format_drift_report(drift)
+
+    def test_git_mv_staged_not_committed_is_followed(self, tmp_path, repo):
+        raws, entry = self._bundle_with_anchors(tmp_path, repo)
+        _git(repo, "mv", "builder.py", "builder2.py")
+
+        drift = analyze_drift(entry, cwd=repo)
+        st = self._status(drift)
+        assert st[raws[0]] == ("verified", "builder2.py")
+        assert drift["findings_at_risk"] == []
+
+    def test_git_mv_plus_edit_outside_range_keeps_line_anchor(self, tmp_path, repo):
+        raws, entry = self._bundle_with_anchors(tmp_path, repo)
+        (repo / "core").mkdir()
+        _git(repo, "mv", "builder.py", "core/builder.py")
+        p = repo / "core" / "builder.py"
+        p.write_text(
+            p.read_text(encoding="utf-8").replace("line 19", "line 19 edited"),
+            encoding="utf-8",
+        )
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", "move+edit")
+
+        drift = analyze_drift(entry, cwd=repo)
+        st = self._status(drift)
+        assert st[raws[0]] == ("verified", "core/builder.py")
+        assert st[raws[1]] == ("changed", "core/builder.py")
+        assert [f["id"] for f in drift["findings_at_risk"]] == ["F2"]
+
+    def test_unstaged_os_rename_is_still_gone(self, tmp_path, repo):
+        """Git has nothing to match against for a plain rename that was never
+        staged: deletion plus untracked file. Documented limitation."""
+        raws, entry = self._bundle_with_anchors(tmp_path, repo)
+        (repo / "builder.py").rename(repo / "builder2.py")
+
+        drift = analyze_drift(entry, cwd=repo)
+        st = self._status(drift)
+        assert st[raws[0]][0] == "gone"
+
+    def test_legacy_bundle_without_hash_marks_moved_as_changed(self, tmp_path, repo):
+        raw = "builder.py:5 — legacy"
+        bundle = _make_bundle(tmp_path, [{"path": raw, "role": "reference"}])
+        entry = _entry(repo, bundle)
+        (repo / "core").mkdir()
+        _git(repo, "mv", "builder.py", "core/builder.py")
+        _git(repo, "commit", "-q", "-m", "move")
+
+        drift = analyze_drift(entry, cwd=repo)
+        st = self._status(drift)
+        assert st[raw] == ("changed", "core/builder.py")
