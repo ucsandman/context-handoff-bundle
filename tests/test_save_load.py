@@ -67,6 +67,35 @@ class TestSaveCommand:
         if bundle_path.exists():
             shutil.rmtree(bundle_path)
 
+    def test_findings_get_only_the_anchors_they_cite(self, tmp_path):
+        """Per-finding evidence: a finding carries the anchors its text
+        mentions, not the first two anchors in the bundle."""
+        notes = tmp_path / "notes.md"
+        notes.write_text(
+            """## Findings
+- Auth is validated in src/auth.py
+- Billing lives in src/billing.py and is tested
+- Nothing cited here
+## Evidence anchors
+- src/auth.py:10-20 -- validate()
+- src/billing.py
+""",
+            encoding="utf-8",
+        )
+        result = run_cli("save", "--title", "Linked", "--notes", str(notes), "--global")
+        assert result.returncode == 0, result.stderr
+        data = json.loads(result.stdout)
+        findings = json.loads((Path(data["path"]) / "summary.json").read_text())[
+            "findings"
+        ]
+        assert [f["evidence"] for f in findings] == [
+            ["src/auth.py:10-20 -- validate()"],
+            ["src/billing.py"],
+            [],
+        ]
+        assert data["unanchored_findings"] == ["F3"]
+        shutil.rmtree(data["path"], ignore_errors=True)
+
     def test_save_with_tags(self):
         """Tags are preserved in saved bundle."""
         result = run_cli(

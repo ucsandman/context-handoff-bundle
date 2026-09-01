@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 (2026-09-01)
+
+### Fixed
+- **Per-finding evidence.** Every finding used to be attached to the first two evidence anchors in the bundle, whatever it actually said. One edit to either of those files flagged every finding stale and pushed severity to HIGH, which quietly undid the 0.3.0 "only findings whose own anchors changed" rule at generation time. Findings now link to the anchors their text cites: a path or trailing slice of it, a commit sha or its 7-char prefix, or a URL (`anchors.link_evidence`). Bare filenames link only when unique among the anchors, and `b/route.ts` never matches `ab/route.ts`. Applies to `save --notes`, `generate`, and autocontext saves (hot-file findings now link to the hot files they name).
+
+### Changed
+- A finding that cites no anchor gets an empty evidence list instead of borrowed ones. `save` reports those ids under `unanchored_findings`; `load` shows `N/M unanchored` in the Findings section confidence. Unanchored findings are not drift-checked.
+- `CONTEXT_HANDOFF.md` prints `none linked` for such findings.
+
 ## 0.3.1 (2026-09-01)
 
 ### Fixed

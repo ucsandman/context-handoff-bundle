@@ -143,3 +143,52 @@ class TestResolveAndHash:
 
     def test_normalize_for_match(self):
         assert normalize_for_match("A\\B\\c.py") == normalize_for_match("a/b/C.py")
+
+
+class TestLinkEvidence:
+    ANCHORS = [
+        "C:/Projects/DashClaw/README.md",
+        "src/auth/middleware.ts:40-62 -- JWT verify",
+        "git commit 4a135d2ab9 on main",
+        "https://x.dev/docs -- reference",
+        "a/route.ts",
+        "b/route.ts",
+        "py -3 -m pytest tests/ -- verification run",
+    ]
+
+    def _link(self, finding):
+        from context_handoff_bundle.anchors import link_evidence
+
+        return link_evidence(finding, self.ANCHORS)
+
+    def test_trailing_path_slice_links_absolute_anchor(self):
+        assert self._link("DashClaw/README.md documents the model") == [self.ANCHORS[0]]
+
+    def test_line_ranged_anchor_links_on_bare_path(self):
+        assert self._link("JWT verify lives in src/auth/middleware.ts") == [
+            self.ANCHORS[1]
+        ]
+
+    def test_commit_links_on_short_sha(self):
+        assert self._link("Fixed in 4a135d2") == [self.ANCHORS[2]]
+
+    def test_url_links(self):
+        assert self._link("Per https://x.dev/docs the API is stable") == [
+            self.ANCHORS[3]
+        ]
+
+    def test_ambiguous_basename_does_not_link(self):
+        assert self._link("route.ts handles it") == []
+
+    def test_unique_basename_links(self):
+        assert self._link("README.md covers install") == [self.ANCHORS[0]]
+
+    def test_no_tail_match_across_path_boundary(self):
+        assert self._link("changed ab/route.ts") == []
+        assert self._link("changed b/route.ts") == [self.ANCHORS[5]]
+
+    def test_extension_prefix_does_not_match(self):
+        assert self._link("see src/auth/middleware.tsx") == []
+
+    def test_uncited_finding_gets_no_anchors(self):
+        assert self._link("Several projects share one pattern") == []

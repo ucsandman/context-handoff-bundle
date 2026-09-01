@@ -210,6 +210,10 @@ def _compute_section_confidence(
             sections.append(("Findings", "strong"))
         else:
             sections.append(("Findings", "medium"))
+        unanchored = sum(1 for f in findings if not f.get("evidence"))
+        if unanchored:
+            name, label = sections.pop()
+            sections.append((name, f"{label}, {unanchored}/{total} unanchored"))
 
     # Evidence confidence -- 'verified' beats 'ok'; 'n/a' anchors (URLs,
     # commands, prose) are not file-checkable and don't count against it.

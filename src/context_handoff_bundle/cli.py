@@ -7,6 +7,8 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from .anchors import link_evidence
+
 try:
     import jsonschema
 except ImportError:  # pragma: no cover - optional dependency for early prototype
@@ -234,7 +236,7 @@ def write_json(path: Path, payload) -> None:
 def render_markdown(title: str, parsed: dict) -> str:
     findings_md = "\n".join(
         [
-            f"### Finding {i}\n- What is true: {item}\n- Why it matters: Preserved from source notes.\n- Confidence: medium\n- Evidence anchors: {', '.join(parsed['evidence_anchors'][:2]) or 'none listed'}\n"
+            f"### Finding {i}\n- What is true: {item}\n- Why it matters: Preserved from source notes.\n- Confidence: medium\n- Evidence anchors: {', '.join(link_evidence(item, parsed['evidence_anchors'])) or 'none linked'}\n"
             for i, item in enumerate(parsed["findings"], start=1)
         ]
     )
@@ -372,7 +374,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
                 "summary": item,
                 "importance": "medium",
                 "confidence": "medium",
-                "evidence": parsed["evidence_anchors"][:2],
+                "evidence": link_evidence(item, parsed["evidence_anchors"]),
                 "implications": [],
             }
             for i, item in enumerate(parsed["findings"], start=1)
@@ -571,7 +573,7 @@ def cmd_save(args: argparse.Namespace) -> int:
                 "summary": item,
                 "importance": "medium",
                 "confidence": "medium",
-                "evidence": parsed["evidence_anchors"][:2],
+                "evidence": link_evidence(item, parsed["evidence_anchors"]),
                 "implications": [],
             }
             for i, item in enumerate(parsed["findings"], start=1)
@@ -656,6 +658,9 @@ def cmd_save(args: argparse.Namespace) -> int:
         "score": quality["score"],
         "warnings": quality["warnings"],
         "anchors": anchor_summary,
+        "unanchored_findings": [
+            f["id"] for f in summary["findings"] if not f["evidence"]
+        ],
         "token_estimates": metadata["token_estimates"],
     }
     if anchor_summary["unresolved"]:

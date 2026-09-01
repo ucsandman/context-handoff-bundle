@@ -170,6 +170,60 @@ def repo_relative(resolved: Path, repo_root: Path | str | None) -> str | None:
     return normalize_for_match(str(rel))
 
 
+_PATH_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_./-~:\\")
+
+
+def _mentions(text: str, needle: str) -> bool:
+    """True if `needle` appears in `text` as a whole path/token, not as the
+    tail of a longer one (b/route.ts must not match ab/route.ts)."""
+    start = 0
+    while True:
+        i = text.find(needle, start)
+        if i == -1:
+            return False
+        before = text[i - 1] if i > 0 else ""
+        after = text[i + len(needle)] if i + len(needle) < len(text) else ""
+        if before not in _PATH_CHARS and not (after.isalnum() or after == "_"):
+            return True
+        start = i + 1
+
+
+def link_evidence(finding: str, anchors: list[str]) -> list[str]:
+    """Return the subset of `anchors` that `finding` actually cites.
+
+    A file anchor is linked when the finding mentions its path or a
+    trailing slice of it (`src/auth.ts` matches `C:/repo/src/auth.ts`);
+    a bare filename links only when it is unique among the anchors. Commit
+    anchors link on the sha or its 7-char prefix, URL anchors on the URL.
+    Findings that cite nothing get no anchors, so a change to one file can
+    no longer flag every finding in the bundle."""
+    text = normalize_for_match(finding)
+    parsed = [(raw, parse_anchor(raw)) for raw in anchors]
+    basenames: dict[str, int] = {}
+    for _, a in parsed:
+        if a.kind == "file" and a.path:
+            b = normalize_for_match(a.path).rsplit("/", 1)[-1]
+            basenames[b] = basenames.get(b, 0) + 1
+
+    linked: list[str] = []
+    for raw, a in parsed:
+        if not a.path:
+            continue
+        loc = normalize_for_match(a.path)
+        if a.kind == "commit":
+            candidates = [loc] + ([loc[:7]] if len(loc) > 7 else [])
+        elif a.kind == "file":
+            parts = loc.split("/")
+            candidates = ["/".join(parts[i:]) for i in range(len(parts))]
+            if basenames.get(parts[-1], 0) > 1:
+                candidates.pop()  # ambiguous basename: require a parent dir
+        else:
+            candidates = [loc]
+        if any(_mentions(text, c) for c in candidates):
+            linked.append(raw)
+    return linked
+
+
 # Re-exported convenience used by save: parse + resolve + hash in one pass.
 def verify_anchor(
     raw: str,

@@ -348,8 +348,8 @@ Cross-service auth consolidation review.
 - User Service
 
 ## Findings
-- Auth middleware duplicated across 3 services with subtle differences
-- Session tokens use inconsistent expiry across services
+- Auth middleware duplicated across api-gateway/src/middleware/auth.ts and user-service/src/middleware/verify.ts with subtle differences
+- Session tokens in auth-service/src/handlers/session.ts use a different expiry than the gateway
 - Gateway handles rate limiting but auth service doesn't
 
 ## Open questions
@@ -361,6 +361,8 @@ Cross-service auth consolidation review.
 - auth-service/src/handlers/session.ts
 - user-service/src/middleware/verify.ts
 ```
+
+**Cite anchors inside findings.** A finding carries only the anchors its text mentions: a path or a trailing slice of it (`src/auth.ts` matches `C:/repo/src/auth.ts`), a commit sha or its 7-char prefix, or a URL. A bare filename links only when it is unique among the anchors. Drift then flags exactly the findings whose cited files changed. A finding that cites nothing gets no anchors, is listed under `unanchored_findings` in the save output, and shows as `N/M unanchored` in the load's section confidence: it cannot be drift-checked, so link it or accept that it stays a claim.
 
 ---
 
