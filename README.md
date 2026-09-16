@@ -442,3 +442,11 @@ If my tools save you time, you can support my work here:
 
 [![Sponsor on GitHub](https://img.shields.io/badge/GitHub%20Sponsors-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ucsandman)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-%E2%98%95-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/wes_sander)
+
+## Bundles from runtime events (Claude Code Function Hooks, 2026-09-16)
+
+When the harness runtime adapter is installed (`~/.claude/mods`), every session writes `~/.claude/mods/state/events/<session>.jsonl`. `from_events` builds a bundle from it with no model call: task, turn boundary, modified/observed files (deduped, capped at 40), path + line range only where the events carry one (never invented), sha256 of each modified file, current model, subagents, the last 12 actions, decision anchors, usage pressure, handoff reason. Findings summaries and recommendations are left for the next agent. The classic checkpoint hook keeps working when the events file is absent.
+
+    py -3.12 -m context_handoff_bundle.from_events --events <jsonl> [--task "..."] [--reason "..."] [--out-dir <store>]
+
+CLI wiring (once cli.py is free): a `from-events` subparser calling `from_events.build_and_save`.
