@@ -166,3 +166,37 @@ def test_write_atomic_leaves_no_temp_file(tmp_path):
 
     assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_checkpoint_report_never_raises(tmp_path, monkeypatch):
+    """The hook runs on every tool call; a recorder must not crash its host.
+
+    An unwritable store used to exit 1 with a traceback on stderr, turning the
+    tool meant to survive a failure into another source of them.
+    """
+    from context_handoff_bundle.checkpoint import checkpoint_report
+
+    store = tmp_path / "store"
+    store.mkdir()
+    # Occupy the directory name with a file so mkdir must fail.
+    (store / "checkpoints").write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(store))
+
+    result, code = checkpoint_report({"session_id": "s", "cwd": str(tmp_path)})
+
+    assert code == 0
+    assert result["checkpoint"] is None
+    assert "FileExistsError" in result["error"] or "NotADirectoryError" in result["error"]
+
+
+def test_checkpoint_report_still_writes_when_healthy(tmp_path, monkeypatch):
+    """The failure wrapper must not swallow the working path."""
+    from context_handoff_bundle.checkpoint import checkpoint_report
+
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+
+    result, code = checkpoint_report({"session_id": "healthy", "cwd": str(tmp_path)})
+
+    assert code == 0
+    assert result.get("error") is None
+    assert Path(result["checkpoint"]).is_file()

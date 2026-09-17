@@ -1094,11 +1094,14 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 
 def cmd_checkpoint(args: argparse.Namespace) -> int:
-    from .checkpoint import checkpoint
+    from .checkpoint import checkpoint_report
 
+    # A closed or non-UTF-8 stdin raises on read, not just on decode.
     try:
         payload = json.load(sys.stdin) if args.hook_stdin else {}
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError):
+        payload = {}
+    if not isinstance(payload, dict):
         payload = {}
     if args.session_id:
         payload["session_id"] = args.session_id
@@ -1106,8 +1109,9 @@ def cmd_checkpoint(args: argparse.Namespace) -> int:
         payload["transcript_path"] = args.transcript
     if args.cwd:
         payload["cwd"] = args.cwd
-    print(json.dumps(checkpoint(payload), indent=2))
-    return 0
+    result, code = checkpoint_report(payload)
+    print(json.dumps(result, indent=2))
+    return code
 
 
 def cmd_rescue(args: argparse.Namespace) -> int:

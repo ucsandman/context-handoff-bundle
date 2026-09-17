@@ -241,12 +241,28 @@ def rescue_text(record: dict, target: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def checkpoint_report(payload: dict) -> tuple[dict, int]:
+    """Run a checkpoint and report it without ever raising.
+
+    This runs as a host hook on every matching tool call. A passive recorder
+    that crashes is worse than one that records nothing: an unwritable store,
+    a stray file where the directory belongs, or a stat failure used to exit 1
+    with a traceback on stderr. The host's hooks are async, so that never
+    blocked a turn, but it turned the tool meant to survive a failure into one
+    more thing that fails. Errors come back as data instead.
+    """
+    try:
+        return checkpoint(payload), 0
+    except Exception as exc:  # noqa: BLE001 - a recorder must not crash its host
+        return {"error": f"{type(exc).__name__}: {exc}", "checkpoint": None}, 0
+
+
 def _hook_main(argv: list[str] | None = None) -> int:
     """Hook entry point that deliberately avoids importing ``cli``.
 
     A host hook pays this import on every matching tool call. Routing through
-    ``cli`` costs roughly 190ms more per call for ``anchors`` and ``jsonschema``
-    that a checkpoint never touches."""
+    ``cli`` costs 89.0ms against 11.8ms of import time (``python -X importtime``)
+    for ``anchors`` and ``jsonschema`` that a checkpoint never touches."""
     import argparse
     import sys
 
@@ -259,9 +275,10 @@ def _hook_main(argv: list[str] | None = None) -> int:
 
     payload: dict = {}
     if args.hook_stdin:
+        # A closed or non-UTF-8 stdin raises on read, not just on decode.
         try:
             payload = json.loads(sys.stdin.read() or "{}")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError):
             payload = {}
     if not isinstance(payload, dict):
         payload = {}
@@ -271,8 +288,9 @@ def _hook_main(argv: list[str] | None = None) -> int:
         payload["transcript_path"] = args.transcript
     if args.cwd:
         payload["cwd"] = args.cwd
-    print(json.dumps(checkpoint(payload), indent=2))
-    return 0
+    result, code = checkpoint_report(payload)
+    print(json.dumps(result, indent=2))
+    return code
 
 
 if __name__ == "__main__":
