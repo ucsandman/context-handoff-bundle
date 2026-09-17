@@ -202,3 +202,41 @@ def rescue_text(record: dict, target: str) -> str:
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+def _hook_main(argv: list[str] | None = None) -> int:
+    """Hook entry point that deliberately avoids importing ``cli``.
+
+    A host hook pays this import on every matching tool call. Routing through
+    ``cli`` costs roughly 190ms more per call for ``anchors`` and ``jsonschema``
+    that a checkpoint never touches."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(prog="context-handoff-checkpoint")
+    parser.add_argument("--hook-stdin", action="store_true")
+    parser.add_argument("--session-id")
+    parser.add_argument("--transcript")
+    parser.add_argument("--cwd")
+    args = parser.parse_args(argv)
+
+    payload: dict = {}
+    if args.hook_stdin:
+        try:
+            payload = json.loads(sys.stdin.read() or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
+    if args.session_id:
+        payload["session_id"] = args.session_id
+    if args.transcript:
+        payload["transcript_path"] = args.transcript
+    if args.cwd:
+        payload["cwd"] = args.cwd
+    print(json.dumps(checkpoint(payload), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_hook_main())

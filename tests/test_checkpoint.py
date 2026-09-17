@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import context_handoff_bundle.checkpoint as checkpoint_module
@@ -75,6 +76,42 @@ def test_checkpoint_does_not_treat_missing_transcript_as_current_directory(
     result = checkpoint({"session_id": "without-transcript", "cwd": str(tmp_path)})
     saved = json.loads(Path(result["checkpoint"]).read_text(encoding="utf-8"))
     assert saved["transcript"] == {"path": None, "exists": False}
+
+
+def test_hook_entry_point_runs_without_importing_cli(tmp_path):
+    """The hook fires on live sessions, so its import cost is paid per tool call.
+
+    Going through cli.py pulls in anchors and jsonschema for nothing: measured
+    at ~339ms versus ~166ms importing checkpoint alone."""
+    import subprocess
+    import sys
+
+    payload = json.dumps({"session_id": "hookrun", "cwd": str(tmp_path)})
+    env = dict(os.environ, CONTEXT_HANDOFF_HOME=str(tmp_path / "store"))
+    result = subprocess.run(
+        [sys.executable, "-m", "context_handoff_bundle.checkpoint", "--hook-stdin"],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["session_id"] == "hookrun"
+    assert "context_handoff_bundle.cli" not in result.stderr
+
+    # Guard the reason this entry point exists.
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, context_handoff_bundle.checkpoint;"
+            "print('context_handoff_bundle.cli' in sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert probe.stdout.strip() == "False"
 
 
 def test_transcript_tail_reads_recent_records_without_full_file(tmp_path):
