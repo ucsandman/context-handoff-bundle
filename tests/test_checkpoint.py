@@ -122,3 +122,47 @@ def test_transcript_tail_reads_recent_records_without_full_file(tmp_path):
     recent = json.dumps({"type": "assistant", "message": {"content": "recent"}})
     transcript.write_text((old + "\n") * 20_000 + recent + "\n", encoding="utf-8")
     assert transcript_tail(transcript, window_bytes=512)[-1]["text"] == "recent"
+
+
+def test_concurrent_checkpoints_do_not_raise(tmp_path, monkeypatch):
+    """Overlapping hooks checkpoint one session at once.
+
+    A temp name derived only from the target meant every writer opened the same
+    `.tmp` file: 31 of 200 calls raised PermissionError on Windows, and the
+    hook entry point does not catch it. Windows also fails the replace itself
+    when two writers land together, which a retry absorbs.
+    """
+    import threading
+
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    errors: list[str] = []
+
+    def hammer() -> None:
+        for _ in range(25):
+            try:
+                checkpoint({"session_id": "shared", "cwd": str(tmp_path)})
+            except Exception as exc:  # noqa: BLE001 - the assertion is "none"
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+    threads = [threading.Thread(target=hammer) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+
+    store = tmp_path / "store" / "checkpoints"
+    record = json.loads((store / "shared.json").read_text(encoding="utf-8"))
+    assert record["session_id"] == "shared"
+    assert list(store.glob("*.tmp")) == []
+
+
+def test_write_atomic_leaves_no_temp_file(tmp_path):
+    from context_handoff_bundle.checkpoint import write_atomic
+
+    target = tmp_path / "out.json"
+    write_atomic(target, '{"a": 1}')
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1}
+    assert list(tmp_path.glob("*.tmp")) == []

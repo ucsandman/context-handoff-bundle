@@ -94,3 +94,36 @@ def test_watcher_refreshes_new_transcript(tmp_path, monkeypatch):
     )
     assert scan(tmp_path / "projects", {}) == 1
     assert load_checkpoint("watch-me")["cwd"] == str(tmp_path)
+
+
+def test_cwd_survives_a_partial_final_line(tmp_path, monkeypatch):
+    """A live session is mid-append, so the newest line is often truncated.
+
+    `_cwd_for` walks newest-first and used to abort the whole scan on the first
+    undecodable record, returning None. A None cwd makes the checkpoint fall
+    back to the watcher daemon's own directory, so the recorded git branch,
+    HEAD and diff describe the wrong repository.
+    """
+    from context_handoff_bundle.watcher import _cwd_for
+
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        json.dumps({"type": "user", "cwd": "C:/real/session/dir"}) + "\n"
+        + '{"type": "assistant", "cw',  # truncated mid-write
+        encoding="utf-8",
+    )
+
+    assert _cwd_for(transcript) == "C:/real/session/dir"
+
+
+def test_cwd_ignores_non_object_records(tmp_path):
+    """A bare JSON scalar parses fine but has no .get; it must not raise."""
+    from context_handoff_bundle.watcher import _cwd_for
+
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        json.dumps({"cwd": "C:/real/dir"}) + "\n" + '"just a string"\n' + "42\n",
+        encoding="utf-8",
+    )
+
+    assert _cwd_for(transcript) == "C:/real/dir"

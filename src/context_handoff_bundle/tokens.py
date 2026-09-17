@@ -58,18 +58,18 @@ def bundle_tokens(bundle_dir: Path) -> int:
 
 
 def _resolve_anchor(repo_root: Path, anchor: str) -> Path | None:
-    raw = anchor.strip()
-    if not raw:
+    """Resolve an evidence anchor to a file on disk, or None.
+
+    Anchors are authored as prose ("builder.py:59 — note"), so the locator has
+    to be parsed out before it can be existence-checked. Routing through the
+    shared parser is what lets this count line-range and labelled anchors
+    instead of only bare paths.
+    """
+    from .anchors import parse_anchor, resolve_anchor_path
+
+    if not anchor.strip():
         return None
-    candidate = Path(raw)
-    if not candidate.is_absolute():
-        candidate = repo_root / raw
-    try:
-        if candidate.is_file():
-            return candidate.resolve()
-    except OSError:
-        pass
-    return None
+    return resolve_anchor_path(parse_anchor(anchor), repo_root=repo_root)
 
 
 def estimate_reread_tokens(repo_root: Path, evidence_paths: list[str]) -> dict:

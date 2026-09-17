@@ -12,7 +12,7 @@ import json
 import time
 from pathlib import Path
 
-from .checkpoint import _home, checkpoint
+from .checkpoint import _home, checkpoint, write_atomic
 
 # A cold start would otherwise checkpoint every transcript ever written. Each
 # one costs about 0.1s in git subprocesses, so a real tree (7,000+ files on the
@@ -42,13 +42,10 @@ def load_seen() -> dict[Path, tuple[int, int]]:
 def save_seen(seen: dict[Path, tuple[int, int]]) -> None:
     path = _seen_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
     try:
-        temp.write_text(
-            json.dumps({str(key): list(value) for key, value in seen.items()}),
-            encoding="utf-8",
+        write_atomic(
+            path, json.dumps({str(key): list(value) for key, value in seen.items()})
         )
-        temp.replace(path)
     except OSError:
         # Losing scan state costs one redundant pass, never correctness.
         pass
@@ -61,10 +58,18 @@ def _cwd_for(transcript: Path) -> str | None:
             source.seek(max(0, transcript.stat().st_size - 262_144))
             lines = source.read().decode("utf-8", errors="replace").splitlines()
         for line in reversed(lines):
-            item = json.loads(line)
-            if isinstance(item.get("cwd"), str):
+            # Per record, never per scan: the newest line is usually a partial
+            # write from the session still appending, and the first tail read
+            # starts mid-record. Aborting on either discarded every older
+            # valid cwd and fell back to the daemon's own directory, so the
+            # checkpoint's git state described the wrong repo.
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict) and isinstance(item.get("cwd"), str):
                 return item["cwd"]
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         pass
     return None
 

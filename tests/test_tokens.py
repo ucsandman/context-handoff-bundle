@@ -82,3 +82,39 @@ class TestRereadEstimate:
         result = estimate_reread_tokens(tmp_path, ["does/not/exist.py", ""])
         assert result["total"] == 0
         assert result["files_counted"] == 0
+
+    def test_counts_composite_anchors(self, tmp_path):
+        """Anchors are authored as prose, not bare paths.
+
+        Existence-checking the whole string counted these as 0, which
+        understated the re-derive estimate for every real bundle.
+        """
+        (tmp_path / "a.py").write_text("a" * 400, encoding="utf-8")
+
+        for anchor in (
+            "a.py:12 — the hot loop",
+            "a.py:12-40 — a line range",
+            "Memory: a.py",
+            "a.py (still current)",
+        ):
+            result = estimate_reread_tokens(tmp_path, [anchor])
+            assert result["evidence_tokens"] == 100, anchor
+            assert result["files_counted"] == 1, anchor
+
+    def test_non_file_anchors_contribute_nothing(self, tmp_path):
+        result = estimate_reread_tokens(
+            tmp_path,
+            [
+                "git commit 4a135d2 on main",
+                "https://github.com/ucsandman/context-handoff-bundle",
+            ],
+        )
+        assert result["evidence_tokens"] == 0
+        assert result["files_counted"] == 0
+
+    def test_composite_and_plain_anchor_dedupe(self, tmp_path):
+        """The same file named two ways is one re-read, not two."""
+        (tmp_path / "a.py").write_text("a" * 400, encoding="utf-8")
+        result = estimate_reread_tokens(tmp_path, ["a.py", "a.py:5 — same file"])
+        assert result["evidence_tokens"] == 100
+        assert result["files_counted"] == 1

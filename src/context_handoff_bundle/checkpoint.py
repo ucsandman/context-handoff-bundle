@@ -9,17 +9,56 @@ but it cannot prevent a later agent from reading the durable record.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+# Distinguishes temp files written by one process; pid separates processes.
+_TEMP_SEQ = itertools.count()
+_REPLACE_ATTEMPTS = 4
 
 
 def _home() -> Path:
     return Path(
         os.environ.get("CONTEXT_HANDOFF_HOME", Path.home() / ".context-handoff-bundles")
     )
+
+
+def write_atomic(target: Path, text: str) -> None:
+    """Replace ``target`` with ``text``, tolerating a concurrent writer.
+
+    ``replace`` is atomic, but a temp name derived only from the target is not:
+    two hooks checkpointing one session raced on the same ``.tmp`` file and
+    raised PermissionError on Windows (~15% of calls under 8 concurrent
+    writers). The temp name carries pid and a counter so writers never share
+    one, and the loser of a replace race is harmless because both wrote a
+    complete record.
+    """
+    temp = target.with_name(f"{target.name}.{os.getpid()}.{next(_TEMP_SEQ)}.tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        # Windows raises WinError 5/32 when two writers replace one target at
+        # the same moment. Both wrote a whole record, so a lost race is not
+        # lost data: retry briefly, then let the rival's copy stand.
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                temp.replace(target)
+                return
+            except PermissionError:
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    if target.exists():
+                        return
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
 
 
 def _run(argv: list[str], cwd: Path) -> str:
@@ -136,9 +175,7 @@ def checkpoint(
     directory = _home() / "checkpoints"
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{safe_id}.json"
-    temp = target.with_suffix(".tmp")
-    temp.write_text(json.dumps(record, indent=2), encoding="utf-8")
-    temp.replace(target)
+    write_atomic(target, json.dumps(record, indent=2))
     return {
         "checkpoint": str(target),
         "session_id": session_id,
