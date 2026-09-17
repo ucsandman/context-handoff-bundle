@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-09-17
 
 ### Added
 - **Passive recovery checkpoints.** A provider limit or host crash stops the model mid-turn and the session context goes with it. `checkpoint` writes an evidence ledger instead of an LLM summary: transcript location and tail hash, recent human and assistant text, and live git state. It makes no model call, so it still runs when the model is what failed. `rescue` turns the latest checkpoint into a model-neutral bootstrap for codex, antigravity, claude or a generic host, and `scripts/launch-rescue.ps1` relaunches into one of them.
@@ -8,6 +8,7 @@
 - `--version` on the CLI.
 
 ### Fixed
+- **`--version` no longer reports a stale number.** The version was written twice, in `pyproject.toml` and hardcoded in `__init__.py`, and only the first was bumped on a release, so this release would have published 0.5.0 reporting 0.4.0. `__version__` now reads installed metadata, leaving `pyproject.toml` the only place a release edits. The existing test compared `__version__` to itself and passed either way; a new test asserts it against `pyproject.toml` and was confirmed to fail on the hardcoded value.
 - **Watcher cold start no longer takes minutes.** A first scan checkpointed every transcript ever written, at six git subprocesses each. Across 7,327 transcripts that was over 195s, long enough to miss the session the watcher exists to protect. Git state is now cached per directory within a single scan pass, the 247 transcripts in a day's window turned out to share only 10 working directories, and `--max-age-days` (default 1) skips dormant sessions. Cold start 195s to 7.8s. The watcher also persists its seen map, so a restart no longer repeats the pass rather than resuming at 1.2s.
 - The checkpoint hook has its own entry point that does not import `cli`, dropping `anchors` and `jsonschema` from the hook path: 11.8ms against 89.0ms of import time, measured with `python -X importtime`. That is the whole of the win. Process startup dominates a hook invocation, so wall-clock medians (620ms against 780ms over 9 interleaved runs) carry more noise than signal. Reach it as `python -m context_handoff_bundle.checkpoint --hook-stdin`; a host still pointing at `cli checkpoint` pays the old import.
 - **The checkpoint hook no longer crashes on a failed write.** Neither entry point wrapped `checkpoint()`, so an unwritable store, a stray file where the `checkpoints` directory belongs, or a stat failure exited 1 with a traceback on stderr: a recorder built to survive a failure became another thing that failed. Both paths now share `checkpoint_report`, which returns the error as data and exits 0, and a closed or non-UTF-8 stdin is caught alongside malformed JSON. Verified across four failure modes on both entry points, with the healthy path still writing a real checkpoint.
