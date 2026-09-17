@@ -187,6 +187,36 @@ context-handoff-bundle delete <bundle-id>  # remove specific bundle
 
 ---
 
+## Crash Recovery
+
+Saving a bundle assumes you get to finish the turn. A usage limit or a host crash does not grant that, and the session context dies with the process. Checkpoints cover the case the save path cannot: they are written as the session runs, and they make no model call, so they still work when the model is what failed.
+
+A checkpoint is an evidence ledger, never an LLM summary: transcript path and tail hash, the recent human and assistant text, and live git state (branch, HEAD, uncommitted files, recent commits, diffstat).
+
+```bash
+# Write one now, or wire it to a host hook that passes its payload on stdin
+context-handoff-bundle checkpoint --session-id <id> --cwd .
+context-handoff-bundle checkpoint --hook-stdin
+
+# Turn the newest checkpoint into a recovery bootstrap
+agent-rescue --target codex --output RESUME.md
+context-handoff-bundle rescue --target generic     # codex | antigravity | claude | generic
+```
+
+On Windows, `scripts/launch-rescue.ps1 -Target codex` writes the bootstrap and relaunches the other agent in the checkpointed project directory.
+
+Hosts whose hooks stop firing when a run dies get a watcher instead, refreshing the same checkpoints from transcript writes:
+
+```bash
+context-handoff-watch                      # every 2s, sessions touched in the last day
+context-handoff-watch --once               # single pass
+context-handoff-watch --max-age-days 0     # every transcript, however old
+```
+
+The default one-day window is a cost decision, not a cosmetic one. Each checkpoint shells out to git six times, and a full tree here held 7,327 transcripts: scanning all of them took over 195s, long enough to miss the live session. Within a pass git state is cached per directory (247 recent transcripts shared 10 directories), and the seen map persists, so a restart resumes instead of repeating the sweep.
+
+---
+
 ## Drift Intelligence
 
 This is the core differentiator. When you load a bundle, the tool doesn't just give you a summary -- it tells you how much of that summary is still safe.

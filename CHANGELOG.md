@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Passive recovery checkpoints.** A provider limit or host crash stops the model mid-turn and the session context goes with it. `checkpoint` writes an evidence ledger instead of an LLM summary: transcript location and tail hash, recent human and assistant text, and live git state. It makes no model call, so it still runs when the model is what failed. `rescue` turns the latest checkpoint into a model-neutral bootstrap for codex, antigravity, claude or a generic host, and `scripts/launch-rescue.ps1` relaunches into one of them.
+- **Transcript watcher.** `context-handoff-watch` refreshes the same checkpoint from transcript writes for the case where a host hook does not fire.
+- `--version` on the CLI.
+
+### Fixed
+- **Watcher cold start no longer takes minutes.** A first scan checkpointed every transcript ever written, at six git subprocesses each. Across 7,327 transcripts that was over 195s, long enough to miss the session the watcher exists to protect. Git state is now cached per directory within a single scan pass, the 247 transcripts in a day's window turned out to share only 10 working directories, and `--max-age-days` (default 1) skips dormant sessions. Cold start 195s to 7.8s. The watcher also persists its seen map, so a restart no longer repeats the pass rather than resuming at 1.2s.
+- The checkpoint hook has its own entry point that does not import `cli`, dropping `anchors` and `jsonschema` from the hook path: 77.5ms against 165.4ms at import, 19ms of a 440ms call end to end.
+
 ## 0.4.0 (2026-09-01)
 
 ### Fixed
