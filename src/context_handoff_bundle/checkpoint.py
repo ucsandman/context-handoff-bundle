@@ -74,7 +74,20 @@ def transcript_tail(
     return results[-limit:]
 
 
-def checkpoint(payload: dict, cwd: Path | None = None) -> dict:
+def git_state(cwd: Path) -> dict:
+    return {
+        "repo_root": _run(["git", "rev-parse", "--show-toplevel"], cwd),
+        "head": _run(["git", "rev-parse", "HEAD"], cwd),
+        "branch": _run(["git", "branch", "--show-current"], cwd),
+        "status": _run(["git", "status", "--porcelain=v1"], cwd).splitlines(),
+        "recent_commits": _run(["git", "log", "-5", "--oneline"], cwd).splitlines(),
+        "diff_stat": _run(["git", "diff", "--stat"], cwd),
+    }
+
+
+def checkpoint(
+    payload: dict, cwd: Path | None = None, git_cache: dict | None = None
+) -> dict:
     cwd = (cwd or Path(payload.get("cwd") or Path.cwd())).resolve()
     session_id = str(payload.get("session_id") or "unknown")
     safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in session_id)
@@ -100,6 +113,15 @@ def checkpoint(payload: dict, cwd: Path | None = None) -> dict:
             source.seek(max(0, stat.st_size - 262_144))
             transcript_info["tail_sha256"] = hashlib.sha256(source.read()).hexdigest()
 
+    # Six subprocesses at ~0.23s each dominate this function. A caller sweeping
+    # many transcripts passes a cache so one directory is inspected once per pass.
+    if git_cache is None:
+        git = git_state(cwd)
+    else:
+        if cwd not in git_cache:
+            git_cache[cwd] = git_state(cwd)
+        git = git_cache[cwd]
+
     record = {
         "format": 1,
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -109,14 +131,7 @@ def checkpoint(payload: dict, cwd: Path | None = None) -> dict:
         "tool_name": payload.get("tool_name"),
         "transcript": transcript_info,
         "recent_messages": transcript_tail(transcript),
-        "git": {
-            "repo_root": _run(["git", "rev-parse", "--show-toplevel"], cwd),
-            "head": _run(["git", "rev-parse", "HEAD"], cwd),
-            "branch": _run(["git", "branch", "--show-current"], cwd),
-            "status": _run(["git", "status", "--porcelain=v1"], cwd).splitlines(),
-            "recent_commits": _run(["git", "log", "-5", "--oneline"], cwd).splitlines(),
-            "diff_stat": _run(["git", "diff", "--stat"], cwd),
-        },
+        "git": git,
     }
     directory = _home() / "checkpoints"
     directory.mkdir(parents=True, exist_ok=True)

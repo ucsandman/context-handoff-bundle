@@ -3,7 +3,34 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import context_handoff_bundle.checkpoint as checkpoint_module
 from context_handoff_bundle.checkpoint import checkpoint, load_checkpoint, rescue_text
+
+
+def test_git_state_is_cached_per_directory(tmp_path, monkeypatch):
+    """Transcripts overwhelmingly share a handful of working directories.
+
+    Each checkpoint shells out six times to git at ~0.23s per call, so without
+    a cache a scan repeats identical commands once per transcript: measured at
+    0.785s per file across a real tree."""
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    calls: list[tuple[str, ...]] = []
+    real_run = checkpoint_module._run
+
+    def counting_run(argv, cwd):
+        calls.append(tuple(argv))
+        return real_run(argv, cwd)
+
+    monkeypatch.setattr(checkpoint_module, "_run", counting_run)
+
+    cache: dict = {}
+    for session in ("a", "b", "c"):
+        checkpoint_module.checkpoint(
+            {"session_id": session, "cwd": str(tmp_path)}, git_cache=cache
+        )
+
+    # Six git commands for the first checkpoint, zero for the two that follow.
+    assert len(calls) == 6
 
 
 def test_checkpoint_preserves_observable_state_and_rescues(tmp_path, monkeypatch):

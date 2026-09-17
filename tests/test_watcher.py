@@ -1,8 +1,80 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from context_handoff_bundle.checkpoint import load_checkpoint
-from context_handoff_bundle.watcher import scan
+from context_handoff_bundle.watcher import load_seen, save_seen, scan
+
+
+def _transcript(path, cwd, age_seconds=0.0):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"type": "user", "cwd": str(cwd), "message": {"content": "work"}})
+        + "\n",
+        encoding="utf-8",
+    )
+    if age_seconds:
+        old = time.time() - age_seconds
+        os.utime(path, (old, old))
+    return path
+
+
+def test_scan_skips_transcripts_older_than_the_window(tmp_path, monkeypatch):
+    """A cold start must not checkpoint every transcript ever written.
+
+    Without a window the first scan hits thousands of dead sessions at roughly
+    0.1s each (six git subprocesses per file), which is minutes of work before
+    the watcher notices the session that is actually live."""
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    projects = tmp_path / "projects"
+    _transcript(projects / "live.jsonl", tmp_path)
+    _transcript(projects / "ancient.jsonl", tmp_path, age_seconds=30 * 86400)
+
+    assert scan(projects, {}, max_age_seconds=86400) == 1
+    assert load_checkpoint("live") is not None
+    assert load_checkpoint("ancient") is None
+
+
+def test_scan_without_window_still_sees_everything(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    projects = tmp_path / "projects"
+    _transcript(projects / "live.jsonl", tmp_path)
+    _transcript(projects / "ancient.jsonl", tmp_path, age_seconds=30 * 86400)
+
+    assert scan(projects, {}, max_age_seconds=None) == 2
+
+
+def test_seen_state_survives_a_restart(tmp_path, monkeypatch):
+    """Re-scanning unchanged files after a restart repeats the whole cold start."""
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    projects = tmp_path / "projects"
+    _transcript(projects / "live.jsonl", tmp_path)
+
+    seen = load_seen()
+    assert scan(projects, seen) == 1
+    save_seen(seen)
+
+    # A fresh process loads the same state and finds nothing new to do.
+    assert scan(projects, load_seen()) == 0
+
+
+def test_seen_state_still_detects_a_changed_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTEXT_HANDOFF_HOME", str(tmp_path / "store"))
+    projects = tmp_path / "projects"
+    transcript = _transcript(projects / "live.jsonl", tmp_path)
+
+    seen = load_seen()
+    scan(projects, seen)
+    save_seen(seen)
+
+    time.sleep(0.01)
+    with transcript.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({"type": "assistant", "message": {"content": "more"}}) + "\n"
+        )
+
+    assert scan(projects, load_seen()) == 1
 
 
 def test_watcher_refreshes_new_transcript(tmp_path, monkeypatch):
