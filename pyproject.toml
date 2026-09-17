@@ -40,6 +40,8 @@ Issues = "https://github.com/ucsandman/context-handoff-bundle/issues"
 
 [project.scripts]
 context-handoff-bundle = "context_handoff_bundle.cli:main"
+agent-rescue = "context_handoff_bundle.cli:rescue_main"
+context-handoff-watch = "context_handoff_bundle.watcher:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

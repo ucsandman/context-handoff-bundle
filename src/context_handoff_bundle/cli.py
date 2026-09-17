@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .anchors import link_evidence
+from . import __version__
 
 try:
     import jsonschema
@@ -1092,8 +1093,54 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkpoint(args: argparse.Namespace) -> int:
+    from .checkpoint import checkpoint
+
+    try:
+        payload = json.load(sys.stdin) if args.hook_stdin else {}
+    except json.JSONDecodeError:
+        payload = {}
+    if args.session_id:
+        payload["session_id"] = args.session_id
+    if args.transcript:
+        payload["transcript_path"] = args.transcript
+    if args.cwd:
+        payload["cwd"] = args.cwd
+    print(json.dumps(checkpoint(payload), indent=2))
+    return 0
+
+
+def cmd_rescue(args: argparse.Namespace) -> int:
+    from .checkpoint import load_checkpoint, rescue_text
+
+    record = load_checkpoint(args.session_id)
+    if not record:
+        print(
+            json.dumps(
+                {
+                    "error": "No passive checkpoint found. Start a hooked session or run checkpoint first."
+                }
+            )
+        )
+        return 1
+    output = rescue_text(record, args.target)
+    if args.output:
+        Path(args.output).expanduser().write_text(output, encoding="utf-8")
+        print(
+            json.dumps(
+                {"written": str(Path(args.output).expanduser()), "target": args.target}
+            )
+        )
+    else:
+        print(output, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="context-handoff-bundle")
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # --- init ---
@@ -1237,6 +1284,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_diff.set_defaults(func=cmd_diff)
 
+    p_checkpoint = sub.add_parser(
+        "checkpoint", help="write or refresh a passive session recovery checkpoint"
+    )
+    p_checkpoint.add_argument(
+        "--hook-stdin",
+        action="store_true",
+        help="read a coding-host hook payload from stdin",
+    )
+    p_checkpoint.add_argument("--session-id")
+    p_checkpoint.add_argument("--transcript")
+    p_checkpoint.add_argument("--cwd")
+    p_checkpoint.set_defaults(func=cmd_checkpoint)
+
+    p_rescue = sub.add_parser(
+        "rescue",
+        help="emit a model-neutral recovery bootstrap from the latest checkpoint",
+    )
+    p_rescue.add_argument(
+        "--target",
+        choices=["codex", "antigravity", "claude", "generic"],
+        default="generic",
+    )
+    p_rescue.add_argument("--session-id")
+    p_rescue.add_argument("--output")
+    p_rescue.set_defaults(func=cmd_rescue)
+
     return parser
 
 
@@ -1249,6 +1322,13 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     return args.func(args)
+
+
+# WIRE-DARK[console_scripts entry point: pyproject.toml maps agent-rescue here, and scripts/launch-rescue.ps1 invokes that binary. No Python caller by design.]
+def rescue_main() -> int:  # noqa: vulture
+    """Dedicated ``agent-rescue`` entry point: no subcommand ceremony."""
+    sys.argv.insert(1, "rescue")
+    return main()
 
 
 if __name__ == "__main__":
