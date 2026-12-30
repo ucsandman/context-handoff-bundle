@@ -46,6 +46,14 @@ No archaeology. No re-reading. No "let me look at the codebase..."
 
 ---
 
+## Switching agents mid-task
+
+[Leg](https://github.com/ucsandman/LegCli) keeps a bundle current while a coding agent runs.
+When the agent hits a usage limit, Leg can start the next one in the same terminal.
+The bundle handles the context and drift checks. Leg handles the switch.
+
+You can also [install the bundle](#install) on its own. It runs locally under the MIT license.
+
 ## Why This Exists
 
 AI coding agents build deep understanding during a session: which files matter, how components connect, what was tried, what decisions were made, what's still uncertain.
