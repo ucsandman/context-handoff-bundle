@@ -19,3 +19,6 @@ htmlcov/
 Thumbs.db
 .context-handoffs/
 .env
+
+# Windows cache files under a literal environment variable name
+/src/%SystemDrive%/
